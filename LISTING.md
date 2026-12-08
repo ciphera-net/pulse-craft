@@ -44,7 +44,7 @@ You can set a custom API origin if you route events through your own proxy. Scro
 
 ## You need
 
-Craft CMS 5, PHP 8.2+, and a Pulse Analytics account with a site registered for the same domain. The free plan covers one site and 10,000 events a month, and you do not need a card. Business starts at 9 EUR a month with VAT. Every plan has every feature.
+Craft CMS 5, PHP 8.2+, and a Pulse Analytics account with a site registered for the same domain. The free plan covers 5 sites and 10,000 events a month, and you do not need a card. Business starts at 9 EUR a month with VAT. Every plan has every feature.
 ```
 
 ## Categories and keywords
