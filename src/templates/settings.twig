@@ -32,6 +32,15 @@
   errors: settings.getErrors('apiOrigin'),
 }) }}
 
+{{ forms.textField({
+  label: 'Self-hosted server'|t('pulse-analytics'),
+  instructions: "Leave this empty to use Pulse Cloud. If you run Pulse Community Edition, enter your server's address, such as `https://analytics.example.com`."|t('pulse-analytics'),
+  id: 'server',
+  name: 'server',
+  value: settings.server,
+  errors: settings.getErrors('server'),
+}) }}
+
 <p class="light">
   {{ 'Scroll depth, outbound links, file downloads, and clicks, copies and form submits are each switched on or off in your site\'s settings in Pulse (Settings > General). The tag stays the same, so there is nothing to change here.'|t('pulse-analytics') }}
 </p>

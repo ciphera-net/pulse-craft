@@ -78,7 +78,14 @@ class Plugin extends BasePlugin
         $settings = $this->getSettings();
         $view = Craft::$app->getView();
 
-        [$url, $options] = TagBuilder::trackerTag($settings->domain, $settings->apiOrigin);
+        $tag = TagBuilder::trackerTag($settings->domain, $settings->apiOrigin, $settings->server);
+        if ($tag === null) {
+            // A server address that is not an https origin, from
+            // config/pulse-analytics.php: no tag, rather than Pulse Cloud.
+            return;
+        }
+
+        [$url, $options] = $tag;
         $options['position'] = View::POS_HEAD;
         $view->registerJsFile($url, $options, 'pulse-analytics-tracker');
     }
