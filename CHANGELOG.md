@@ -5,6 +5,11 @@ docs ask for a heading in exactly this form:
 `## <version> - <YYYY-MM-DD>`. Keep that shape — it's what the automated
 Craft Console listing parses, not a style preference.
 
+## 1.2.0 - 2026-12-10
+
+- A new "Self-hosted server" setting connects the plugin to Pulse Community Edition. Leave it empty to use Pulse Cloud, and the tag stays exactly as it was. Enter your server's address, such as `https://analytics.example.com`, and the tag loads the script from that server and sends the events to it.
+- The settings screen accepts only an https address with an optional port, and says why when it refuses one.
+
 ## 1.1.0 - 2026-11-14
 
 - The "Record clicks, copies and form submits" setting is gone. The site's settings in Pulse (Settings > General) now decide scroll depth, outbound links, file downloads, and clicks, copies and form submits, so the plugin has nothing to switch. The plugin adds the same single tag as before. A value saved by an earlier version is ignored.

@@ -27,6 +27,7 @@ final class SettingsTest extends TestCase
         self::assertTrue($settings->validate());
         self::assertSame('', $settings->domain);
         self::assertSame('', $settings->apiOrigin);
+        self::assertSame('', $settings->server);
     }
 
     public function testAValidDomainIsNormalisedOnConstruction(): void
@@ -98,6 +99,37 @@ final class SettingsTest extends TestCase
         $settings = new Settings(['apiOrigin' => '']);
 
         self::assertTrue($settings->validate());
+    }
+
+    public function testAValidServerIsStoredAsACleanOrigin(): void
+    {
+        $settings = new Settings(['server' => '  HTTPS://Analytics.Example.com:8443/  ']);
+
+        self::assertTrue($settings->validate());
+        self::assertSame('https://analytics.example.com:8443', $settings->server);
+    }
+
+    public function testAServerThatIsNotAnHttpsOriginFailsValidationWithTheMessage(): void
+    {
+        foreach (['http://analytics.example.com', 'https://analytics.example.com/pulse', 'analytics.example.com'] as $value) {
+            $settings = new Settings(['server' => " $value "]);
+
+            self::assertFalse($settings->validate(), $value);
+            $errors = $settings->getErrors('server');
+            self::assertCount(1, $errors, $value);
+            self::assertSame('Enter an https address such as https://analytics.example.com. Only a port may follow the host name.', $errors[0]);
+            // What was typed stays in the field, trimmed, so it can be fixed.
+            self::assertSame($value, $settings->server);
+        }
+    }
+
+    public function testAnEmptyServerIsValid(): void
+    {
+        foreach (['', '   '] as $value) {
+            $settings = new Settings(['server' => $value]);
+            self::assertTrue($settings->validate(), "server '$value' should validate");
+            self::assertSame('', $settings->server);
+        }
     }
 
     public function testAValidFullConfigurationHasNoErrors(): void

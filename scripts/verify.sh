@@ -27,6 +27,12 @@
 #   ./scripts/verify.sh            # Craft 5 (the current major)
 #   ./scripts/verify.sh 5 --mutate # also proves the CP guard can fail
 #
+# Since 1.2.0 it also checks the "Self-hosted server" setting: empty gives the
+# same tag byte for byte, set gives <server>/script.js with data-api, a value
+# that is not an https origin gives no tag, and a save through Craft's own
+# plugins service (scripts/settings-check.php) refuses such a value with the
+# settings screen's error and stores a valid one as a clean origin.
+#
 # Needs docker on PATH. Needs nothing else on the host — PHP, Composer and
 # Craft all run inside the containers this script creates.
 #
@@ -202,6 +208,9 @@ echo "==> installing the plugin from the copied source"
 docker exec "$APP" composer config repositories.pulse path /plugin
 docker exec "$APP" composer require ciphera/craft-pulse-analytics:@dev --no-interaction --quiet
 docker exec "$APP" php craft plugin/install pulse-analytics --interactive=0
+# The version this run exercised, read from the installed package rather than
+# the constraint asked for.
+echo "==> resolved: craftcms/cms $(docker exec "$APP" composer show craftcms/cms --format=json 2>/dev/null | php -r '$j = json_decode(stream_get_contents(STDIN), true); echo $j["versions"][0] ?? "unknown";'), PHP $(docker exec "$APP" php -r 'echo PHP_VERSION;')"
 
 echo "==> writing a minimal fixture layout that calls {{ head() }}"
 # A deliberately minimal layout, not Craft's own starter-kit welcome page —
@@ -253,12 +262,16 @@ CORE='https://js\.ciphera\.net/script\.js'
 
 set_config() {
   # $1 domain  $2 apiOrigin  $3 stale (1 = also write the retired `companion` key)
+  # $4 server: when given, even empty, the `server` key is written; when absent
+  #    it is left out, as in a config file written before 1.2.0
   # config/pulse-analytics.php is Craft's own per-environment settings
   # override file for this plugin's handle — writing it is the scriptable
   # equivalent of saving the control panel settings form, with no need to
   # drive a real browser session against the CP.
-  local stale=""
+  local stale="" server=""
   [ -n "${3:-}" ] && stale="    'companion' => true,
+"
+  [ $# -ge 4 ] && server="    'server' => '$4',
 "
   docker exec "$APP" mkdir -p config
   docker exec "$APP" bash -lc "cat > config/pulse-analytics.php <<EOF
@@ -266,7 +279,7 @@ set_config() {
 return [
     'domain' => '$1',
     'apiOrigin' => '$2',
-$stale];
+$stale$server];
 EOF"
   restart_server
 }
@@ -275,7 +288,9 @@ EOF"
 check() {
   local html tags
   html=$(curl -s "http://127.0.0.1:${HTTP_PORT}/")
-  tags=$(printf '%s' "$html" | grep -oE '<script[^>]*ciphera[^>]*></script>' | tr '\n' ' ')
+  # analytics.example.com is the self-hosted server the cases below use: its
+  # tag names no ciphera host at all.
+  tags=$(printf '%s' "$html" | grep -oE '<script[^>]*(ciphera|analytics\.example)[^>]*></script>' | tr '\n' ' ')
   if printf '%s' "$tags" | grep -qE "$2"; then
     echo "    ✅ $1"
   else
@@ -326,6 +341,39 @@ check "an invalid domain is dropped, never injected" \
   "^<script src=\"$CORE\" defer></script> \$" \
   "onload"
 
+# ── The self-hosted server (Pulse Community Edition) ────────────────────────
+# 🔴 Empty must leave the tag byte for byte as it was: the same tag as the
+# "domain only" case, whose config file has no server key at all.
+set_config "example.com" "" "" ""
+check "an empty self-hosted server leaves the tag byte for byte as before" \
+  "^<script src=\"$CORE\" defer data-domain=\"example\.com\"></script> \$" \
+  "analytics\.example"
+
+# Written with a trailing slash on purpose: the tag must not carry it.
+SERVER_RE='https://analytics\.example\.com'
+set_config "example.com" "" "" "https://analytics.example.com/"
+check "a self-hosted server serves the script and receives the events" \
+  "^<script src=\"$SERVER_RE/script\.js\" defer data-domain=\"example\.com\" data-api=\"$SERVER_RE\"></script> \$" \
+  "js\.ciphera\.net"
+
+set_config "chosen.dev" "https://proxy.example.com" "" "https://analytics.example.com:8443"
+check "with a server set, the server receives the events, not the custom API origin" \
+  "^<script src=\"$SERVER_RE:8443/script\.js\" defer data-domain=\"chosen\.dev\" data-api=\"$SERVER_RE:8443\"></script> \$" \
+  "proxy|js\.ciphera\.net"
+
+# config/pulse-analytics.php skips the settings screen's validation, so it can
+# hold a value that is not an https origin. Then there is no tag at all, rather
+# than visits sent to Pulse Cloud. The control is that the page still renders.
+set_config "example.com" "" "" "http://analytics.example.com"
+PAGE=$(curl -s "http://127.0.0.1:${HTTP_PORT}/")
+PAGE_HITS=$(printf '%s' "$PAGE" | grep -cE 'ciphera|analytics\.example' || true)
+if [ "$PAGE_HITS" -eq 0 ] && printf '%s' "$PAGE" | grep -q '</head>'; then
+  echo "    ✅ a server that is not an https origin adds no tag"
+else
+  echo "    ❌ a server that is not an https origin still left $PAGE_HITS reference(s), or the page did not render"
+  FAILURES=$((FAILURES + 1))
+fi
+
 # ── The control panel, unconditionally ──────────────────────────────────────
 echo "==> the control panel carries no tag (unconditional — not a setting)"
 set_config "example.com" "" 1
@@ -337,6 +385,55 @@ else
   echo "    ❌ the control panel carries $CP_HITS reference(s) to ciphera"
   FAILURES=$((FAILURES + 1))
 fi
+
+# ── The settings screen: a save through Craft's own plugins service ─────────
+# scripts/settings-check.php calls Plugins::savePluginSettings(), which is what
+# the settings screen's Save calls, then renders the settings template the way
+# the screen shows it after a failed save. The config file goes first: it
+# would override whatever is saved.
+echo "==> saving the setting through Craft's plugins service"
+docker exec "$APP" rm -f config/pulse-analytics.php
+SERVER_MESSAGE='Enter an https address such as https://analytics.example.com. Only a port may follow the host name.'
+
+# $1 label  $2 value typed  $3 "refused" or "saved"  $4 stored server expected afterwards
+settings_check() {
+  local out verdict
+  out=$(docker exec "$APP" php /plugin/scripts/settings-check.php "$2" 2>&1)
+  verdict=$(printf '%s' "$out" | MESSAGE="$SERVER_MESSAGE" EXPECT="$3" STORED="$4" php -r '
+    $r = json_decode(stream_get_contents(STDIN), true);
+    if (!is_array($r)) { echo "no JSON"; exit; }
+    $m = getenv("MESSAGE");
+    if (getenv("EXPECT") === "refused") {
+      $ok = $r["saved"] === false && ($r["errors"] ?? []) === [$m]
+        && str_contains((string)$r["html"], htmlspecialchars($m, ENT_QUOTES));
+    } else {
+      $ok = $r["saved"] === true && ($r["errors"] ?? []) === [];
+    }
+    $ok = $ok && $r["stored"] === getenv("STORED")
+      && str_contains((string)$r["html"], "Self-hosted server");
+    echo $ok ? "ok" : "no";')
+  if [ "$verdict" = "ok" ]; then
+    echo "    ✅ $1"
+  else
+    echo "    ❌ $1"
+    echo "       wanted: $3, stored server '$4'"
+    echo "       got: $(printf '%s' "$out" | head -c 1500)"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+
+settings_check "the settings screen refuses http, with its message" "http://analytics.example.com" refused ""
+settings_check "the settings screen refuses a path" "https://analytics.example.com/pulse" refused ""
+settings_check "the settings screen stores a valid address as a clean origin" "  HTTPS://Analytics.Example.com:8443/  " saved "https://analytics.example.com:8443"
+restart_server
+check "the saved server reaches the page" \
+  "^<script src=\"$SERVER_RE:8443/script\.js\" defer data-api=\"$SERVER_RE:8443\"></script> \$" \
+  "js\.ciphera\.net"
+settings_check "the settings screen stores an empty field as empty (Pulse Cloud)" "" saved ""
+restart_server
+check "emptied again, the page carries the Pulse Cloud tag" \
+  "^<script src=\"$CORE\" defer></script> \$" \
+  "analytics\.example"
 
 # ── --mutate: prove the CP guard can actually fail ──────────────────────────
 if [ "$MUTATE" -eq 1 ]; then

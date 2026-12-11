@@ -148,6 +148,18 @@ directly. Not added here, since this estate's CI does not run on GitHub
 Actions — an equivalent release step in whatever CI this repo is registered
 with is future work, not part of this build.
 
+## Verified for 1.2.0 (10-12-2026)
+
+`HTTP_PORT=18200 ./scripts/verify.sh 5 --mutate` on craftcms/cms 5.12.6 (PHP 8.3.37,
+printed by the harness since this release): 18 of 18. The "Self-hosted server" cases: an
+empty server gives the same tag byte for byte; a server gives `<server>/script.js` with
+`data-api="<server>"`; a server wins over the custom API origin; a value in
+`config/pulse-analytics.php` that is not an https origin gives no tag; and saves through
+Craft's own plugins service (`scripts/settings-check.php`, the call the settings screen's
+Save makes), where http and a path are refused with the screen's message, a valid
+address is stored as a clean origin and reaches the page, and an empty field brings the
+Pulse Cloud tag back. `vendor/bin/phpunit`: 34 tests, 117 assertions (PHP 8.5.12).
+
 ## What the store reviews (verbatim, from the approval checklist)
 
 - Matching Plugin Name, Package Name and Plugin Handle, consistent in

@@ -11,7 +11,8 @@ use ciphera\pulseanalytics\TagBuilder;
 /**
  * Pulse Analytics settings.
  *
- * Two fields: a domain (empty means auto-detect) and a custom API origin.
+ * Three fields: a domain (empty means auto-detect), a custom API origin and a
+ * self-hosted server (empty means Pulse Cloud).
  * Scroll depth, outbound links, file downloads and interactions are decided by
  * the site's settings in Pulse, so nothing here switches them. There is no "also track administration pages" toggle here — unlike
  * those platforms, Craft's control panel is a wholly separate application
@@ -37,14 +38,24 @@ class Settings extends Model
      */
     public string $apiOrigin = '';
 
+    /**
+     * The address of a self-hosted Pulse server (Community Edition), an https
+     * origin, or '' for Pulse Cloud.
+     */
+    public string $server = '';
+
     protected function defineRules(): array
     {
         return [
-            [['domain', 'apiOrigin'], 'trim'],
+            [['domain', 'apiOrigin', 'server'], 'trim'],
             [['domain'], 'filter', 'filter' => [TagBuilder::class, 'normalizeDomain'], 'skipOnEmpty' => true],
             [['apiOrigin'], 'filter', 'filter' => [TagBuilder::class, 'normalizeApiOrigin'], 'skipOnEmpty' => true],
+            // A valid address is stored as a clean origin. Anything else stays
+            // as typed, so validateServerAttribute() can refuse it.
+            [['server'], 'filter', 'filter' => static fn(string $value): string => TagBuilder::normalizeServer($value) ?? $value, 'skipOnEmpty' => true],
             [['domain'], 'validateDomainAttribute'],
             [['apiOrigin'], 'validateApiOriginAttribute'],
+            [['server'], 'validateServerAttribute'],
         ];
     }
 
@@ -68,6 +79,23 @@ class Settings extends Model
                 ['value' => $value]
             ));
         }
+    }
+
+    /**
+     * A server address that cannot be used would leave the site without a tag
+     * (TagBuilder::trackerTag() refuses to fall back to Pulse Cloud), so it is
+     * rejected here, where the site owner can still fix it.
+     */
+    public function validateServerAttribute(string $attribute): void
+    {
+        if (TagBuilder::normalizeServer((string) $this->$attribute) !== null) {
+            return;
+        }
+
+        $this->addError($attribute, Craft::t(
+            'pulse-analytics',
+            'Enter an https address such as https://analytics.example.com. Only a port may follow the host name.'
+        ));
     }
 
     public function validateApiOriginAttribute(string $attribute): void

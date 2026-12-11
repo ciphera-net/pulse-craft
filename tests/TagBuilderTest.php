@@ -147,6 +147,88 @@ final class TagBuilderTest extends TestCase
         self::assertSame('', TagBuilder::normalizeApiOrigin('   '));
     }
 
+    public function testNormalizeServerAcceptsAnHttpsOrigin(): void
+    {
+        self::assertSame('https://analytics.example.com', TagBuilder::normalizeServer('https://analytics.example.com'));
+        self::assertSame('https://analytics.example.com', TagBuilder::normalizeServer('https://analytics.example.com/'));
+        self::assertSame('https://analytics.example.com:8443', TagBuilder::normalizeServer('  HTTPS://Analytics.Example.COM:8443/  '));
+        self::assertSame('https://192.168.1.10', TagBuilder::normalizeServer('https://192.168.1.10'));
+        self::assertSame('https://localhost:8443', TagBuilder::normalizeServer('https://localhost:8443'));
+    }
+
+    public function testNormalizeServerTreatsEmptyAsPulseCloud(): void
+    {
+        self::assertSame('', TagBuilder::normalizeServer(''));
+        self::assertSame('', TagBuilder::normalizeServer('   '));
+    }
+
+    public function testNormalizeServerRefusesAnythingButAnHttpsOrigin(): void
+    {
+        $refused = [
+            'http://analytics.example.com',
+            'analytics.example.com',
+            'ftp://analytics.example.com',
+            'https://',
+            'https://analytics.example.com/pulse',
+            'https://analytics.example.com//',
+            'https://analytics.example.com/?a=1',
+            'https://analytics.example.com?a=1',
+            'https://analytics.example.com#top',
+            'https://user@analytics.example.com',
+            'https://analytics.example.com:',
+            'https://analytics.example.com:0',
+            'https://analytics.example.com:65536',
+            'https://-bad.example.com',
+            'https://analytics..example.com',
+            'https://[::1]',
+            'https://analytics.example.com" onload="x',
+            'https://analytics example.com',
+        ];
+        foreach ($refused as $value) {
+            self::assertNull(TagBuilder::normalizeServer($value), $value);
+        }
+    }
+
+    public function testAnEmptyServerLeavesTheTagAsItWas(): void
+    {
+        self::assertSame(TagBuilder::trackerTag('example.com'), TagBuilder::trackerTag('example.com', '', ''));
+        self::assertSame(TagBuilder::trackerTag(''), TagBuilder::trackerTag('', '', '   '));
+        self::assertSame(
+            TagBuilder::trackerTag('example.com', 'https://proxy.example.com'),
+            TagBuilder::trackerTag('example.com', 'https://proxy.example.com', '')
+        );
+    }
+
+    public function testSelfHostedServerServesTheScriptAndReceivesTheEvents(): void
+    {
+        [$url, $options] = TagBuilder::trackerTag('example.com', '', 'https://analytics.example.com/');
+
+        self::assertSame('https://analytics.example.com/script.js', $url);
+        self::assertSame(
+            ['defer' => true, 'data-domain' => 'example.com', 'data-api' => 'https://analytics.example.com'],
+            $options
+        );
+    }
+
+    public function testServerTakesPrecedenceOverCustomApiOrigin(): void
+    {
+        [$url, $options] = TagBuilder::trackerTag('example.com', 'https://proxy.example.com', 'https://analytics.example.com');
+
+        self::assertSame('https://analytics.example.com/script.js', $url);
+        self::assertSame('https://analytics.example.com', $options['data-api']);
+    }
+
+    /**
+     * Only config/pulse-analytics.php can hold such a value, because the
+     * settings screen refuses it. Sending the visits to Pulse Cloud instead
+     * would send them somewhere the site owner did not choose.
+     */
+    public function testAnInvalidServerBuildsNoTag(): void
+    {
+        self::assertNull(TagBuilder::trackerTag('example.com', '', 'http://analytics.example.com'));
+        self::assertNull(TagBuilder::trackerTag('example.com', '', 'https://analytics.example.com/pulse'));
+    }
+
     public function testIsValidApiOriginAcceptsEmptyAndHttpSchemes(): void
     {
         self::assertTrue(TagBuilder::isValidApiOrigin(''));
